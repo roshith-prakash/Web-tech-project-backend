@@ -1,5 +1,3 @@
-// schema.prisma
-
 generator client {
   provider = "prisma-client-js"
 }
@@ -12,7 +10,6 @@ datasource db {
 // =====================
 // ENUMS
 // =====================
-
 enum Role {
   HOST
   GUEST
@@ -26,9 +23,16 @@ enum BookingStatus {
 }
 
 enum PaymentStatus {
+  PENDING
   SUCCESS
   FAILED
-  PENDING
+}
+
+enum NotificationType {
+  BOOKING
+  CONFIRMED
+  REVIEW
+  UPDATE
 }
 
 // =====================
@@ -36,112 +40,118 @@ enum PaymentStatus {
 // =====================
 
 // USER MODEL
+// Represents users (hosts or guests) linked to Firebase Auth via firebaseUid
 model User {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  firebaseUID String   @unique // Links to Firebase Auth user
+  name        String
+  photoURL    String   @default("")
+  email       String   @unique
+  role        Role     @default(GUEST)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  properties    Property[]     @relation("HostProperties") // Properties hosted by the user
+  bookings      Booking[] // Bookings made by the user
+  reviews       Review[] // Reviews written by the user
+  favorites     Favorite[] // User's favorite properties
+  notifications Notification[] // Notifications for the user
+}
+
+// PROPERTY MODEL
+// Represents a property listing (e.g., an Airbnb home)
+model Property {
+  id            String   @id @default(auto()) @map("_id") @db.ObjectId
+  title         String // Property title (e.g., "Cozy Cabin")
+  description   String? // Optional description
+  location      String // Location (e.g., "Paris, France")
+  pricePerNight Float // Price per night
+  availability  Json[] // Array of { startDate, endDate } for available dates
+  imageUrl      String? // Single image URL; extend to String[] for multiple
+  latitude      Float? // Optional for map integration
+  longitude     Float? // Optional for map integration
+  currency      String?  @default("USD") // Currency for price
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  // Relations
+  host     User      @relation("HostProperties", fields: [hostId], references: [id]) // Host of the property
+  hostId   String    @db.ObjectId // Non-nullable host ID
+  bookings Booking[] // Bookings for this property
+  reviews  Review[] // Reviews for this property
+}
+
+// BOOKING MODEL
+// Represents a booking made by a user for a property
+model Booking {
+  id          String        @id @default(auto()) @map("_id") @db.ObjectId
+  startDate   DateTime // Booking start date
+  endDate     DateTime // Booking end date
+  totalAmount Float // Total cost
+  status      BookingStatus @default(PENDING) // Booking status
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  // Relations
+  property   Property @relation(fields: [propertyId], references: [id]) // Booked property
+  propertyId String   @db.ObjectId // Non-nullable
+  user       User     @relation(fields: [userId], references: [id]) // Booking user
+  userId     String   @db.ObjectId // Non-nullable
+  payment    Payment? // Optional payment record
+}
+
+// PAYMENT MODEL
+// Represents a simulated payment for a booking
+model Payment {
+  id              String        @id @default(auto()) @map("_id") @db.ObjectId
+  amount          Float // Payment amount
+  status          PaymentStatus @default(PENDING) // Payment status
+  transactionDate DateTime      @default(now()) // Payment date
+
+  // Relations
+  booking   Booking @relation(fields: [bookingId], references: [id]) // Associated booking
+  bookingId String  @unique @db.ObjectId // Non-nullable, one-to-one
+}
+
+// REVIEW MODEL
+// Represents a review for a property by a user
+model Review {
   id        String   @id @default(auto()) @map("_id") @db.ObjectId
-  name      String
-  email     String   @unique
-  password  String
-  role      Role     @default(GUEST)
+  rating    Int // Rating (e.g., 1-5)
+  comment   String? // Optional review comment
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   // Relations
-  properties    Property[]     @relation("HostProperties")
-  bookings      Booking[]
-  reviews       Review[]
-  favorites     Favorite[]
-  notifications Notification[]
+  user       User     @relation(fields: [userId], references: [id]) // Reviewer
+  userId     String   @db.ObjectId // Non-nullable
+  property   Property @relation(fields: [propertyId], references: [id]) // Reviewed property
+  propertyId String   @db.ObjectId // Non-nullable
 }
 
-// PROPERTY MODEL
-model Property {
-  id            String   @id @default(auto()) @map("_id") @db.ObjectId
-  title         String
-  description   String?
-  location      String
-  pricePerNight Float
-  availableFrom DateTime
-  availableTo   DateTime
-  imageUrl      String?
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
-
-  // Optional fields for added features
-  latitude  Float?
-  longitude Float?
-  currency  String? @default("USD")
-
-  // Relations
-  host      User?      @relation("HostProperties", fields: [hostId], references: [id])
-  hostId    String?    @db.ObjectId
-  bookings  Booking[]
-  reviews   Review[]
-  favorites Favorite[]
-}
-
-// BOOKING MODEL
-model Booking {
-  id          String        @id @default(auto()) @map("_id") @db.ObjectId
-  startDate   DateTime
-  endDate     DateTime
-  totalAmount Float
-  status      BookingStatus @default(PENDING)
-  createdAt   DateTime      @default(now())
-
-  // Relations
-  property   Property? @relation(fields: [propertyId], references: [id])
-  propertyId String?   @db.ObjectId
-  user       User?     @relation(fields: [userId], references: [id])
-  userId     String?   @db.ObjectId
-  payment    Payment?
-}
-
-model Payment {
-  id              String        @id @default(auto()) @map("_id") @db.ObjectId
-  amount          Float
-  method          String
-  status          PaymentStatus @default(SUCCESS)
-  transactionDate DateTime      @default(now())
-
-  // Relations
-  booking   Booking? @relation(fields: [bookingId], references: [id])
-  bookingId String?  @unique @db.ObjectId
-}
-
-// REVIEW MODEL
-model Review {
-  id        String   @id @default(auto()) @map("_id") @db.ObjectId
-  rating    Int
-  comment   String?
-  createdAt DateTime @default(now())
-
-  // Relations
-  user       User?     @relation(fields: [userId], references: [id])
-  userId     String?   @db.ObjectId
-  property   Property? @relation(fields: [propertyId], references: [id])
-  propertyId String?   @db.ObjectId
-}
-
-// FAVORITE MODEL (Wishlist)
+// FAVORITE MODEL
+// Represents a user's wishlist of properties
 model Favorite {
-  id        String   @id @default(auto()) @map("_id") @db.ObjectId
-  createdAt DateTime @default(now())
-
-  // Relations
-  user       User?     @relation(fields: [userId], references: [id])
-  userId     String?   @db.ObjectId
-  property   Property? @relation(fields: [propertyId], references: [id])
-  propertyId String?   @db.ObjectId
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  user        User     @relation(fields: [userId], references: [id]) // User who favorited
+  userId      String   @db.ObjectId // Non-nullable
+  propertyIds String[] @db.ObjectId // Array of favorited property IDs
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
 }
 
 // NOTIFICATION MODEL
+// Represents notifications sent to users
 model Notification {
-  id        String   @id @default(auto()) @map("_id") @db.ObjectId
-  message   String
-  read      Boolean  @default(false)
-  createdAt DateTime @default(now())
+  id        String           @id @default(auto()) @map("_id") @db.ObjectId
+  message   String // Notification message
+  type      NotificationType // Notification type (e.g., BOOKING)
+  read      Boolean          @default(false) // Read status
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
 
   // Relations
-  user   User?   @relation(fields: [userId], references: [id])
-  userId String? @db.ObjectId
+  user   User   @relation(fields: [userId], references: [id]) // Recipient
+  userId String @db.ObjectId // Non-nullable
 }
