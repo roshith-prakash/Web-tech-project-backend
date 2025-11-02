@@ -1,0 +1,40 @@
+import upload from "../utils/multer.js";
+import {
+  createProperty,
+  getHostProperties,
+  updateProperty,
+  deleteProperty,
+  removePropertyImage,
+} from "../controllers/host.controller.ts";
+import { Router } from "express";
+
+// Create a router.
+const router = Router();
+
+// Default route to check if Host routes are accessible.
+router.get("/", (_, res) => {
+  res.status(200).send({ data: "Host Route" });
+});
+
+// ---------------------------------------------------------------------
+
+// HOST ROUTES
+
+// Add a new property to the database.
+router.post("/add-property", upload.array("files"), createProperty);
+
+// Get all properties for a host.
+router.post("/get-properties", getHostProperties);
+
+// Update a property.
+router.post("/update-property", upload.array("files"), updateProperty);
+
+// Delete a property.
+router.post("/delete-property", deleteProperty);
+
+// Remove an image from a property.
+router.post("/remove-property-image", removePropertyImage);
+
+// ---------------------------------------------------------------------
+
+export default router;

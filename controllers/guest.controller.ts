@@ -1,0 +1,543 @@
+import type { Request, Response } from "express";
+import { prisma } from "../utils/prismaClient.ts";
+
+// Create a new booking
+export const createBooking = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  const {
+    propertyId,
+    startDate: startDateStr,
+    endDate: endDateStr,
+    userId,
+  } = req.body;
+
+  try {
+    // Validate inputs
+    if (!propertyId || !startDateStr || !endDateStr) {
+      res.status(400).json({
+        error: "Missing required fields: propertyId, startDate, endDate",
+      });
+      return;
+    }
+
+    // Parse dates more carefully to avoid timezone issues
+    console.log("📅 Raw date strings received:", { startDateStr, endDateStr });
+
+    // Create dates at midnight UTC to avoid timezone conversion
+    const startDate = new Date(startDateStr + 'T00:00:00.000Z');
+    const endDate = new Date(endDateStr + 'T00:00:00.000Z');
+
+    console.log("📅 Parsed dates:", {
+      startDate: startDate.toISOString(),
+      endDate: endDate.toISOString(),
+      startDateLocal: startDate.toLocaleDateString(),
+      endDateLocal: endDate.toLocaleDateString()
+    });
+
+    if (
+      isNaN(startDate.getTime()) ||
+      isNaN(endDate.getTime()) ||
+      startDate >= endDate
+    ) {
+      console.log("❌ Invalid date range:", { startDate, endDate });
+      res.status(400).json({ error: "Invalid date range" });
+      return;
+    }
+
+    // Fetch property with existing bookings and host
+    const property = await prisma.property.findUnique({
+      where: { id: propertyId },
+      include: { bookings: true, host: true },
+    });
+
+    if (!property) {
+      res.status(404).json({ error: "Property not found" });
+      return;
+    }
+
+    // Check for overlap with existing bookings (exclude cancelled bookings)
+    const hasBookingOverlap = property.bookings.some((booking) => {
+      // Skip cancelled bookings as they don't block availability
+      if (booking.status === "CANCELLED") {
+        return false;
+      }
+      const existingStart = new Date(booking.startDate);
+      const existingEnd = new Date(booking.endDate);
+      return startDate <= existingEnd && endDate >= existingStart;
+    });
+
+    if (hasBookingOverlap) {
+      res
+        .status(400)
+        .json({ error: "Requested dates overlap with existing bookings" });
+      return;
+    }
+
+    // Check for overlap with blockedDates
+    //@ts-expect-error json fields
+    const blockedDates: { startDate: string; endDate: string }[] =
+      property.blockedDates || [];
+
+    const hasBlockedDateOverlap = blockedDates.some((range) => {
+      const blockedStart = new Date(range.startDate);
+      const blockedEnd = new Date(range.endDate);
+      return startDate <= blockedEnd && endDate >= blockedStart;
+    });
+
+    if (hasBlockedDateOverlap) {
+      res
+        .status(400)
+        .json({ error: "Requested dates overlap with blocked dates" });
+      return;
+    }
+
+    // Calculate totalAmount
+    const nights = Math.ceil(
+      (endDate.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24)
+    );
+    const totalAmount = property.pricePerNight * nights;
+
+    // Create booking
+    const booking = await prisma.booking.create({
+      data: {
+        propertyId,
+        userId: userId, // Use authenticated user's ID
+        startDate,
+        endDate,
+        totalAmount,
+        status: "PENDING",
+      },
+    });
+
+    console.log("💾 Created booking:", {
+      id: booking.id,
+      startDate: booking.startDate,
+      endDate: booking.endDate,
+      totalAmount: booking.totalAmount,
+      status: booking.status
+    });
+
+    // Create payment
+    await prisma.payment.create({
+      data: {
+        amount: totalAmount,
+        status: "PENDING",
+        bookingId: booking.id,
+      },
+    });
+
+    // Create notification for host
+    await prisma.notification.create({
+      data: {
+        message: `New booking request for ${property.title} from ${startDate.toISOString().split("T")[0]
+          } to ${endDate.toISOString().split("T")[0]}`,
+        type: "BOOKING",
+        read: false,
+        userId: property.hostId,
+      },
+    });
+
+    res.status(201).json(booking);
+  } catch (error) {
+    console.error("Error creating booking:", error);
+    res.status(500).json({ error: "Failed to create booking" });
+  }
+};
+
+// Get user bookings
+export const getUserBookings = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  const { userId } = req.body;
+
+  try {
+    if (!userId) {
+      res.status(400).json({ error: "User ID is required" });
+      return;
+    }
+
+    const bookings = await prisma.booking.findMany({
+      where: { userId },
+      include: {
+        property: {
+          select: {
+            id: true,
+            title: true,
+            location: true,
+            imageUrls: true,
+            currency: true,
+            host: {
+              select: {
+                name: true,
+                email: true,
+              },
+            },
+          },
+        },
+        payment: {
+          select: {
+            status: true,
+            transactionDate: true,
+          },
+        },
+      },
+      orderBy: {
+        createdAt: "desc",
+      },
+    });
+
+    console.log("📋 Fetched bookings for user:", userId);
+    console.log("📊 Bookings data sample:", bookings.length > 0 ? {
+      id: bookings[0].id,
+      startDate: bookings[0].startDate,
+      endDate: bookings[0].endDate,
+      totalAmount: bookings[0].totalAmount,
+      status: bookings[0].status
+    } : "No bookings found");
+
+    res.status(200).json({ bookings });
+  } catch (error) {
+    console.error("Error fetching user bookings:", error);
+    res.status(500).json({ error: "Failed to fetch bookings" });
+  }
+};
+
+export const getAllProperties = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  try {
+    const { page = 1, limit = 12, search = "" } = req.body;
+
+    const pageNum = parseInt(page as string);
+    const limitNum = parseInt(limit as string);
+    const skip = (pageNum - 1) * limitNum;
+
+    // Build search conditions
+    const searchConditions = search
+      ? {
+        OR: [
+          { title: { contains: search, mode: "insensitive" as const } },
+          { location: { contains: search, mode: "insensitive" as const } },
+          { description: { contains: search, mode: "insensitive" as const } },
+          {
+            host: {
+              name: { contains: search, mode: "insensitive" as const },
+            },
+          },
+        ],
+      }
+      : {};
+
+    // Get total count for pagination
+    const total = await prisma.property.count({
+      where: searchConditions,
+    });
+
+    // Fetch properties with pagination
+    const properties = await prisma.property.findMany({
+      where: searchConditions,
+      select: {
+        id: true,
+        title: true,
+        description: true,
+        location: true,
+        pricePerNight: true,
+        currency: true,
+        imageUrls: true,
+        latitude: true,
+        longitude: true,
+        createdAt: true,
+        updatedAt: true,
+        host: {
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            photoURL: true,
+          },
+        },
+      },
+      orderBy: {
+        createdAt: "desc",
+      },
+      skip,
+      take: limitNum,
+    });
+
+    const hasMore = skip + properties.length < total;
+
+    res.status(200).json({
+      properties,
+      hasMore,
+      total,
+      page: pageNum,
+      limit: limitNum,
+    });
+  } catch (error) {
+    console.error("Error fetching properties:", error);
+    res.status(500).json({ error: "Failed to load properties" });
+  }
+};
+
+// POST /api/guest/get-property-by-id - Fetch single property with details
+export const getPropertyById = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  const { id } = req.body;
+
+  try {
+    const property = await prisma.property.findUnique({
+      where: { id },
+      include: {
+        host: {
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            photoURL: true,
+          },
+        },
+        bookings: {
+          select: {
+            startDate: true,
+            endDate: true,
+            status: true,
+          },
+          where: {
+            status: {
+              in: ["PENDING", "CONFIRMED"],
+            },
+          },
+        },
+      },
+    });
+
+    if (!property) {
+      res.status(404).json({ error: "Property not found" });
+      return;
+    }
+
+    // Combine bookings and blockedDates into unavailable ranges
+    const bookedRanges = property.bookings.map((b) => ({
+      startDate: b.startDate,
+      endDate: b.endDate,
+    }));
+
+    const blockedRanges = property.blockedDates || [];
+
+    const unavailableDates = [...bookedRanges, ...blockedRanges];
+
+    // Clean response: remove internal bookings, send only needed data
+    const response = {
+      ...property,
+      unavailableDates, // for calendar
+    };
+
+    res.status(200).json({ property: response });
+    return;
+  } catch (error) {
+    console.error("Error fetching property:", error);
+    res.status(500).json({ error: "Failed to fetch property" });
+  }
+};
+
+// Cancel a booking
+export const cancelBooking = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  const { bookingId, userId } = req.body;
+
+  console.log("🔄 Cancel booking request received:", { bookingId, userId });
+
+  try {
+    if (!bookingId || !userId) {
+      console.log("❌ Missing required fields:", { bookingId, userId });
+      res.status(400).json({ error: "Booking ID and User ID are required" });
+      return;
+    }
+
+    // Find the booking
+    const booking = await prisma.booking.findUnique({
+      where: { id: bookingId },
+      include: {
+        property: {
+          select: {
+            title: true,
+            hostId: true,
+          },
+        },
+      },
+    });
+
+    if (!booking) {
+      res.status(404).json({ error: "Booking not found" });
+      return;
+    }
+
+    // Check if the booking belongs to the user
+    if (booking.userId !== userId) {
+      res.status(403).json({ error: "Unauthorized to cancel this booking" });
+      return;
+    }
+
+    // Check if booking can be cancelled (hasn't started yet)
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const startDate = new Date(booking.startDate);
+    startDate.setHours(0, 0, 0, 0);
+
+    if (startDate <= today) {
+      res.status(400).json({
+        error: "Cannot cancel booking that has already started or is in the past"
+      });
+      return;
+    }
+
+    // Check if booking is already cancelled
+    if (booking.status === "CANCELLED") {
+      res.status(400).json({ error: "Booking is already cancelled" });
+      return;
+    }
+
+    // Update booking status to cancelled
+    const updatedBooking = await prisma.booking.update({
+      where: { id: bookingId },
+      data: {
+        status: "CANCELLED",
+        updatedAt: new Date(),
+      },
+      include: {
+        property: {
+          select: {
+            id: true,
+            title: true,
+            location: true,
+            imageUrls: true,
+            currency: true,
+            host: {
+              select: {
+                name: true,
+                email: true,
+              },
+            },
+          },
+        },
+        payment: {
+          select: {
+            status: true,
+            transactionDate: true,
+          },
+        },
+      },
+    });
+
+    // Update payment status to cancelled if it exists
+    await prisma.payment.updateMany({
+      where: { bookingId },
+      data: {
+        status: "CANCELLED",
+        updatedAt: new Date(),
+      },
+    });
+
+    // Create notification for host
+    await prisma.notification.create({
+      data: {
+        message: `Booking cancelled for ${booking.property.title} from ${booking.startDate.toISOString().split("T")[0]} to ${booking.endDate.toISOString().split("T")[0]}`,
+        type: "BOOKING",
+        read: false,
+        userId: booking.property.hostId,
+      },
+    });
+
+    console.log("✅ Booking cancelled successfully:", updatedBooking.id);
+    res.status(200).json({
+      message: "Booking cancelled successfully",
+      booking: updatedBooking
+    });
+  } catch (error) {
+    console.error("❌ Error cancelling booking:", error);
+    res.status(500).json({ error: "Failed to cancel booking" });
+  }
+};
+
+// Delete a booking (for cancelled or past bookings)
+export const deleteBooking = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  const { bookingId, userId } = req.body;
+
+  console.log("🗑️ Delete booking request received:", { bookingId, userId });
+
+  try {
+    if (!bookingId || !userId) {
+      console.log("❌ Missing required fields:", { bookingId, userId });
+      res.status(400).json({ error: "Booking ID and User ID are required" });
+      return;
+    }
+
+    // Find the booking
+    const booking = await prisma.booking.findUnique({
+      where: { id: bookingId },
+      include: {
+        property: {
+          select: {
+            title: true,
+            hostId: true,
+          },
+        },
+      },
+    });
+
+    if (!booking) {
+      res.status(404).json({ error: "Booking not found" });
+      return;
+    }
+
+    // Check if the booking belongs to the user
+    if (booking.userId !== userId) {
+      res.status(403).json({ error: "Unauthorized to delete this booking" });
+      return;
+    }
+
+    // Check if booking can be deleted (cancelled or past)
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const endDate = new Date(booking.endDate);
+    endDate.setHours(0, 0, 0, 0);
+
+    const canDelete = booking.status === "CANCELLED" || endDate < today;
+
+    if (!canDelete) {
+      res.status(400).json({
+        error: "Can only delete cancelled bookings or bookings that have already ended"
+      });
+      return;
+    }
+
+    // Delete associated payments first
+    await prisma.payment.deleteMany({
+      where: { bookingId },
+    });
+
+    // Delete the booking
+    await prisma.booking.delete({
+      where: { id: bookingId },
+    });
+
+    console.log("✅ Booking deleted successfully:", bookingId);
+    res.status(200).json({
+      message: "Booking deleted successfully"
+    });
+  } catch (error) {
+    console.error("❌ Error deleting booking:", error);
+    res.status(500).json({ error: "Failed to delete booking" });
+  }
+};

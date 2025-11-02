@@ -9,7 +9,10 @@
     "devCompiler": "npx tsc --watch",
     "dev": "nodemon dist/index.js",
     "server": "node dist/index.js",
-    "postinstall": "npx prisma generate"
+    "postinstall": "npx prisma generate",
+    "cleanup:properties": "npx ts-node scripts/cleanup-properties-bookings.ts",
+    "cleanup:bookings": "npx ts-node scripts/cleanup-bookings.ts",
+    "cleanup:all": "npx ts-node scripts/cleanup-database.ts"
   },
   "dependencies": {
     "@prisma/client": "^6.14.0",

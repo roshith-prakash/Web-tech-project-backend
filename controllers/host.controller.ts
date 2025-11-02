@@ -1,0 +1,346 @@
+import { v2 as cloudinary } from "cloudinary";
+import type { Request, Response } from "express";
+import { prisma } from "../utils/prismaClient.ts";
+
+// Create a new property (from previous response)
+export const createProperty = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  const {
+    title,
+    description,
+    location,
+    pricePerNight: pricePerNightStr,
+    latitude: latitudeStr,
+    longitude: longitudeStr,
+    currency = "USD",
+    blockedDates: blockedDatesStr,
+    userId,
+  } = req.body;
+
+  try {
+    const parsedPricePerNight = parseFloat(String(pricePerNightStr)) || 0;
+    const parsedLatitude = latitudeStr
+      ? parseFloat(String(latitudeStr))
+      : undefined;
+    const parsedLongitude = longitudeStr
+      ? parseFloat(String(longitudeStr))
+      : undefined;
+
+    let parsedBlockedDates: { startDate: string; endDate: string }[] = [];
+    if (blockedDatesStr) {
+      try {
+        parsedBlockedDates = JSON.parse(blockedDatesStr);
+      } catch (parseErr) {
+        console.error("Invalid blockedDates format:", parseErr);
+        res.status(400).json({ error: "Invalid blockedDates format" });
+        return;
+      }
+    }
+
+    console.log(req?.files);
+
+    let imageUrls: string[] = [];
+
+    if (req.files && Array.isArray(req.files) && req.files.length > 0) {
+      const uploadPromises = req.files.map(async (file) => {
+        try {
+          const result = await cloudinary.uploader.upload(file.path, {
+            folder: "airbnb/properties",
+            resource_type: "image",
+            transformation: [
+              { width: 1200, height: 800, crop: "limit", quality: "auto" },
+              { fetch_format: "auto" },
+            ],
+          });
+          return result.secure_url;
+        } catch (error) {
+          console.error("Cloudinary upload failed:", error);
+          throw error;
+        }
+      });
+
+      imageUrls = await Promise.all(uploadPromises);
+    }
+
+    const property = await prisma.property.create({
+      data: {
+        title,
+        description: description || null,
+        location,
+        pricePerNight: parsedPricePerNight,
+        latitude: parsedLatitude || null,
+        longitude: parsedLongitude || null,
+        currency,
+        blockedDates: parsedBlockedDates,
+        imageUrls,
+        hostId: userId,
+      },
+    });
+
+    res.status(201).json(property);
+  } catch (error) {
+    console.error("Error creating property:", error);
+    res.status(500).json({ error: "Failed to create property" });
+  }
+};
+
+// Get all properties for a specific host
+export const getHostProperties = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  const { userId } = req.body;
+
+  try {
+    if (!userId) {
+      res.status(400).json({ error: "User ID is required" });
+      return;
+    }
+
+    const properties = await prisma.property.findMany({
+      where: { hostId: userId },
+      include: {
+        bookings: {
+          select: {
+            id: true,
+            startDate: true,
+            endDate: true,
+            status: true,
+            totalAmount: true,
+            user: {
+              select: {
+                name: true,
+                email: true,
+              },
+            },
+          },
+          orderBy: {
+            createdAt: "desc",
+          },
+        },
+        reviews: {
+          select: {
+            id: true,
+            rating: true,
+            comment: true,
+            createdAt: true,
+            user: {
+              select: {
+                name: true,
+              },
+            },
+          },
+          orderBy: {
+            createdAt: "desc",
+          },
+        },
+      },
+      orderBy: {
+        createdAt: "desc",
+      },
+    });
+
+    res.status(200).json({ properties });
+  } catch (error) {
+    console.error("Error fetching host properties:", error);
+    res.status(500).json({ error: "Failed to fetch properties" });
+  }
+};
+
+// Update a property
+export const updateProperty = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  const {
+    propertyId,
+    title,
+    description,
+    location,
+    pricePerNight: pricePerNightStr,
+    latitude: latitudeStr,
+    longitude: longitudeStr,
+    currency = "USD",
+    blockedDates: blockedDatesStr,
+    userId,
+  } = req.body;
+
+  try {
+    if (!propertyId || !userId) {
+      res.status(400).json({ error: "Property ID and User ID are required" });
+      return;
+    }
+
+    // Verify the property belongs to the user
+    const existingProperty = await prisma.property.findFirst({
+      where: { id: propertyId, hostId: userId },
+    });
+
+    if (!existingProperty) {
+      res.status(404).json({ error: "Property not found or access denied" });
+      return;
+    }
+
+    const parsedPricePerNight = pricePerNightStr
+      ? parseFloat(String(pricePerNightStr))
+      : existingProperty.pricePerNight;
+    const parsedLatitude = latitudeStr
+      ? parseFloat(String(latitudeStr))
+      : existingProperty.latitude;
+    const parsedLongitude = longitudeStr
+      ? parseFloat(String(longitudeStr))
+      : existingProperty.longitude;
+
+    let parsedBlockedDates: any = existingProperty.blockedDates;
+    if (blockedDatesStr) {
+      try {
+        parsedBlockedDates = JSON.parse(blockedDatesStr);
+      } catch (parseErr) {
+        console.error("Invalid blockedDates format:", parseErr);
+        res.status(400).json({ error: "Invalid blockedDates format" });
+        return;
+      }
+    }
+
+    let imageUrls = existingProperty.imageUrls;
+
+    // Handle new image uploads
+    if (req.files && Array.isArray(req.files) && req.files.length > 0) {
+      const uploadPromises = req.files.map(async (file) => {
+        try {
+          const result = await cloudinary.uploader.upload(file.path, {
+            folder: "airbnb/properties",
+            resource_type: "image",
+            transformation: [
+              { width: 1200, height: 800, crop: "limit", quality: "auto" },
+              { fetch_format: "auto" },
+            ],
+          });
+          return result.secure_url;
+        } catch (error) {
+          console.error("Cloudinary upload failed:", error);
+          throw error;
+        }
+      });
+
+      const newImageUrls = await Promise.all(uploadPromises);
+      imageUrls = [...imageUrls, ...newImageUrls];
+    }
+
+    const updatedProperty = await prisma.property.update({
+      where: { id: propertyId },
+      data: {
+        title: title || existingProperty.title,
+        description: description !== undefined ? description : existingProperty.description,
+        location: location || existingProperty.location,
+        pricePerNight: parsedPricePerNight,
+        latitude: parsedLatitude,
+        longitude: parsedLongitude,
+        currency: currency || existingProperty.currency,
+        blockedDates: parsedBlockedDates,
+        imageUrls,
+      },
+    });
+
+    res.status(200).json(updatedProperty);
+  } catch (error) {
+    console.error("Error updating property:", error);
+    res.status(500).json({ error: "Failed to update property" });
+  }
+};
+
+// Delete a property
+export const deleteProperty = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  const { propertyId, userId } = req.body;
+
+  try {
+    if (!propertyId || !userId) {
+      res.status(400).json({ error: "Property ID and User ID are required" });
+      return;
+    }
+
+    // Verify the property belongs to the user
+    const existingProperty = await prisma.property.findFirst({
+      where: { id: propertyId, hostId: userId },
+      include: {
+        bookings: {
+          where: {
+            status: {
+              in: ["PENDING", "CONFIRMED"],
+            },
+          },
+        },
+      },
+    });
+
+    if (!existingProperty) {
+      res.status(404).json({ error: "Property not found or access denied" });
+      return;
+    }
+
+    // Check if there are active bookings
+    if (existingProperty.bookings.length > 0) {
+      res.status(400).json({
+        error: "Cannot delete property with active bookings. Please wait for bookings to complete or cancel them first.",
+      });
+      return;
+    }
+
+    // Delete the property (this will cascade delete related records)
+    await prisma.property.delete({
+      where: { id: propertyId },
+    });
+
+    res.status(200).json({ message: "Property deleted successfully" });
+  } catch (error) {
+    console.error("Error deleting property:", error);
+    res.status(500).json({ error: "Failed to delete property" });
+  }
+};
+
+// Remove image from property
+export const removePropertyImage = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  const { propertyId, imageUrl, userId } = req.body;
+
+  try {
+    if (!propertyId || !imageUrl || !userId) {
+      res.status(400).json({ error: "Property ID, image URL, and User ID are required" });
+      return;
+    }
+
+    // Verify the property belongs to the user
+    const existingProperty = await prisma.property.findFirst({
+      where: { id: propertyId, hostId: userId },
+    });
+
+    if (!existingProperty) {
+      res.status(404).json({ error: "Property not found or access denied" });
+      return;
+    }
+
+    // Remove the image URL from the array
+    const updatedImageUrls = existingProperty.imageUrls.filter(
+      (url) => url !== imageUrl
+    );
+
+    const updatedProperty = await prisma.property.update({
+      where: { id: propertyId },
+      data: {
+        imageUrls: updatedImageUrls,
+      },
+    });
+
+    res.status(200).json(updatedProperty);
+  } catch (error) {
+    console.error("Error removing property image:", error);
+    res.status(500).json({ error: "Failed to remove image" });
+  }
+};

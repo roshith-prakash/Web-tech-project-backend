@@ -11,6 +11,8 @@ dotenv.config();
 
 import routes from "./routes/index.ts";
 import authRouter from "./routes/auth.routes.ts";
+import hostRouter from "./routes/host.routes.ts";
+import guestRouter from "./routes/guest.routes.ts";
 
 // Initializing Server -------------------------------------------------------------------------------------------
 
@@ -69,6 +71,10 @@ app.get("/", (req: Request, res: Response) => {
 app.use("/api/v1", routes);
 
 app.use("/api/v1/user", authRouter);
+
+app.use("/api/v1/host", hostRouter);
+
+app.use("/api/v1/guest", guestRouter);
 
 // Listening on PORT -------------------------------------------------------------------------------------------
 

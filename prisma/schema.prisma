@@ -62,24 +62,22 @@ model User {
 // PROPERTY MODEL
 // Represents a property listing (e.g., an Airbnb home)
 model Property {
-  id            String   @id @default(auto()) @map("_id") @db.ObjectId
-  title         String // Property title (e.g., "Cozy Cabin")
-  description   String? // Optional description
-  location      String // Location (e.g., "Paris, France")
-  pricePerNight Float // Price per night
-  availability  Json[] // Array of { startDate, endDate } for available dates
-  imageUrl      String? // Single image URL; extend to String[] for multiple
-  latitude      Float? // Optional for map integration
-  longitude     Float? // Optional for map integration
-  currency      String?  @default("USD") // Currency for price
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
-
-  // Relations
-  host     User      @relation("HostProperties", fields: [hostId], references: [id]) // Host of the property
-  hostId   String    @db.ObjectId // Non-nullable host ID
-  bookings Booking[] // Bookings for this property
-  reviews  Review[] // Reviews for this property
+  id            String    @id @default(auto()) @map("_id") @db.ObjectId
+  title         String
+  description   String?
+  location      String
+  pricePerNight Float
+  blockedDates  Json[]    @default([]) // Renamed from availability
+  imageUrls     String[]  @default([])
+  latitude      Float?
+  longitude     Float?
+  currency      String?   @default("USD")
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  host          User      @relation("HostProperties", fields: [hostId], references: [id])
+  hostId        String    @db.ObjectId
+  bookings      Booking[]
+  reviews       Review[]
 }
 
 // BOOKING MODEL
