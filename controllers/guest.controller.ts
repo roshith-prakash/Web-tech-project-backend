@@ -332,6 +332,15 @@ export const getPropertyById = async (
 
     const unavailableDates = [...bookedRanges, ...blockedRanges];
 
+    console.log("🏨 Property unavailable dates debug:", {
+      propertyId: id,
+      bookedRangesCount: bookedRanges.length,
+      blockedRangesCount: blockedRanges.length,
+      totalUnavailable: unavailableDates.length,
+      sampleBookedRange: bookedRanges[0] || null,
+      sampleBlockedRange: blockedRanges[0] || null
+    });
+
     // Clean response: remove internal bookings, send only needed data
     const response = {
       ...property,
