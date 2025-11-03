@@ -210,7 +210,7 @@ export const getAllProperties = async (
   res: Response
 ): Promise<void> => {
   try {
-    const { page = 1, limit = 12, search = "" } = req.body;
+    const { page = 1, limit = 12, search = "", checkIn, checkOut } = req.body;
 
     const pageNum = parseInt(page as string);
     const limitNum = parseInt(limit as string);
@@ -238,20 +238,9 @@ export const getAllProperties = async (
     });
 
     // Fetch properties with pagination
-    const properties = await prisma.property.findMany({
+    let properties = await prisma.property.findMany({
       where: searchConditions,
-      select: {
-        id: true,
-        title: true,
-        description: true,
-        location: true,
-        pricePerNight: true,
-        currency: true,
-        imageUrls: true,
-        latitude: true,
-        longitude: true,
-        createdAt: true,
-        updatedAt: true,
+      include: {
         host: {
           select: {
             id: true,
@@ -260,6 +249,18 @@ export const getAllProperties = async (
             photoURL: true,
           },
         },
+        bookings: checkIn && checkOut ? {
+          where: {
+            status: {
+              in: ["PENDING", "CONFIRMED"],
+            },
+          },
+          select: {
+            startDate: true,
+            endDate: true,
+            status: true,
+          },
+        } : false,
       },
       orderBy: {
         createdAt: "desc",
@@ -268,12 +269,55 @@ export const getAllProperties = async (
       take: limitNum,
     });
 
-    const hasMore = skip + properties.length < total;
+    // Filter properties by date availability if dates are provided
+    if (checkIn && checkOut) {
+      const checkInDate = new Date(checkIn);
+      const checkOutDate = new Date(checkOut);
+
+      console.log("🗓️ Filtering properties by dates:", {
+        checkIn: checkInDate.toISOString(),
+        checkOut: checkOutDate.toISOString()
+      });
+
+      properties = properties.filter((property) => {
+        // Check for booking conflicts
+        const hasBookingConflict = property.bookings?.some((booking) => {
+          const bookingStart = new Date(booking.startDate);
+          const bookingEnd = new Date(booking.endDate);
+
+          // Check if requested dates overlap with existing booking
+          return checkInDate < bookingEnd && checkOutDate > bookingStart;
+        });
+
+        // Check for blocked date conflicts
+        const blockedDates = property.blockedDates || [];
+        const hasBlockedDateConflict = blockedDates.some((range: any) => {
+          const blockedStart = new Date(range.startDate);
+          const blockedEnd = new Date(range.endDate);
+
+          // Check if requested dates overlap with blocked dates
+          return checkInDate < blockedEnd && checkOutDate > blockedStart;
+        });
+
+        // Property is available if no conflicts
+        return !hasBookingConflict && !hasBlockedDateConflict;
+      });
+
+      console.log(`✅ Filtered ${properties.length} available properties out of original query`);
+    }
+
+    // Clean up the response - remove bookings from the response
+    const cleanProperties = properties.map(property => {
+      const { bookings, ...cleanProperty } = property;
+      return cleanProperty;
+    });
+
+    const hasMore = skip + cleanProperties.length < total;
 
     res.status(200).json({
-      properties,
+      properties: cleanProperties,
       hasMore,
-      total,
+      total: checkIn && checkOut ? cleanProperties.length : total, // Adjust total for date filtering
       page: pageNum,
       limit: limitNum,
     });
@@ -742,5 +786,168 @@ export const checkFavoriteStatus = async (
   } catch (error) {
     console.error("❌ Error checking favorite status:", error);
     res.status(500).json({ error: "Failed to check favorite status" });
+  }
+};
+
+// Get user notifications with pagination
+export const getUserNotifications = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  const { userId, page = 1, limit = 20 } = req.body;
+
+  console.log("🔔 Get user notifications request:", { userId, page, limit });
+
+  try {
+    if (!userId) {
+      res.status(400).json({ error: "User ID is required" });
+      return;
+    }
+
+    const pageNum = parseInt(page as string);
+    const limitNum = parseInt(limit as string);
+    const skip = (pageNum - 1) * limitNum;
+
+    // Get total count for pagination
+    const total = await prisma.notification.count({
+      where: { userId },
+    });
+
+    // Get notifications with pagination
+    const notifications = await prisma.notification.findMany({
+      where: { userId },
+      orderBy: {
+        createdAt: "desc",
+      },
+      skip,
+      take: limitNum,
+    });
+
+    const hasMore = skip + notifications.length < total;
+
+    console.log("✅ Retrieved notifications:", {
+      count: notifications.length,
+      total,
+      hasMore,
+      page: pageNum
+    });
+
+    res.status(200).json({
+      notifications,
+      hasMore,
+      total,
+      page: pageNum,
+      limit: limitNum,
+    });
+  } catch (error) {
+    console.error("❌ Error getting notifications:", error);
+    res.status(500).json({ error: "Failed to get notifications" });
+  }
+};
+
+// Get unread notification count
+export const getUnreadNotificationCount = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  const { userId } = req.body;
+
+  try {
+    if (!userId) {
+      res.status(400).json({ error: "User ID is required" });
+      return;
+    }
+
+    const unreadCount = await prisma.notification.count({
+      where: {
+        userId,
+        read: false,
+      },
+    });
+
+    res.status(200).json({ unreadCount });
+  } catch (error) {
+    console.error("❌ Error getting unread count:", error);
+    res.status(500).json({ error: "Failed to get unread count" });
+  }
+};
+
+// Mark notification as read
+export const markNotificationAsRead = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  const { notificationId, userId } = req.body;
+
+  console.log("📖 Mark notification as read:", { notificationId, userId });
+
+  try {
+    if (!notificationId || !userId) {
+      res.status(400).json({ error: "Notification ID and User ID are required" });
+      return;
+    }
+
+    // Verify notification belongs to user
+    const notification = await prisma.notification.findFirst({
+      where: {
+        id: notificationId,
+        userId,
+      },
+    });
+
+    if (!notification) {
+      res.status(404).json({ error: "Notification not found" });
+      return;
+    }
+
+    // Mark as read
+    const updatedNotification = await prisma.notification.update({
+      where: { id: notificationId },
+      data: { read: true },
+    });
+
+    console.log("✅ Notification marked as read:", notificationId);
+    res.status(200).json({
+      message: "Notification marked as read",
+      notification: updatedNotification,
+    });
+  } catch (error) {
+    console.error("❌ Error marking notification as read:", error);
+    res.status(500).json({ error: "Failed to mark notification as read" });
+  }
+};
+
+// Mark all notifications as read
+export const markAllNotificationsAsRead = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  const { userId } = req.body;
+
+  console.log("📖 Mark all notifications as read:", { userId });
+
+  try {
+    if (!userId) {
+      res.status(400).json({ error: "User ID is required" });
+      return;
+    }
+
+    // Mark all user's notifications as read
+    const result = await prisma.notification.updateMany({
+      where: {
+        userId,
+        read: false,
+      },
+      data: { read: true },
+    });
+
+    console.log("✅ All notifications marked as read:", result.count);
+    res.status(200).json({
+      message: "All notifications marked as read",
+      updatedCount: result.count,
+    });
+  } catch (error) {
+    console.error("❌ Error marking all notifications as read:", error);
+    res.status(500).json({ error: "Failed to mark all notifications as read" });
   }
 };

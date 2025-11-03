@@ -9,6 +9,10 @@ import {
   removeFromFavorites,
   getUserFavorites,
   checkFavoriteStatus,
+  getUserNotifications,
+  getUnreadNotificationCount,
+  markNotificationAsRead,
+  markAllNotificationsAsRead,
 } from "../controllers/guest.controller.ts";
 import { Router } from "express";
 
@@ -53,6 +57,18 @@ router.post("/get-user-favorites", getUserFavorites);
 
 // Check if property is in user's favorites.
 router.post("/check-favorite-status", checkFavoriteStatus);
+
+// Get user notifications with pagination.
+router.post("/get-user-notifications", getUserNotifications);
+
+// Get unread notification count.
+router.post("/get-unread-notification-count", getUnreadNotificationCount);
+
+// Mark notification as read.
+router.post("/mark-notification-as-read", markNotificationAsRead);
+
+// Mark all notifications as read.
+router.post("/mark-all-notifications-as-read", markAllNotificationsAsRead);
 
 // ---------------------------------------------------------------------
 
