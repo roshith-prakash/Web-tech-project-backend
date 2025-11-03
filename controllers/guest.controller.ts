@@ -549,3 +549,198 @@ export const deleteBooking = async (
     res.status(500).json({ error: "Failed to delete booking" });
   }
 };
+
+// Add property to favorites
+export const addToFavorites = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  const { propertyId, userId } = req.body;
+
+  console.log("❤️ Add to favorites request:", { propertyId, userId });
+
+  try {
+    if (!propertyId || !userId) {
+      res.status(400).json({ error: "Property ID and User ID are required" });
+      return;
+    }
+
+    // Check if property exists
+    const property = await prisma.property.findUnique({
+      where: { id: propertyId },
+    });
+
+    if (!property) {
+      res.status(404).json({ error: "Property not found" });
+      return;
+    }
+
+    // Find or create user's favorites
+    let userFavorites = await prisma.favorite.findFirst({
+      where: { userId },
+    });
+
+    if (!userFavorites) {
+      // Create new favorites record
+      userFavorites = await prisma.favorite.create({
+        data: {
+          userId,
+          propertyIds: [propertyId],
+        },
+      });
+    } else {
+      // Check if property is already in favorites
+      if (userFavorites.propertyIds.includes(propertyId)) {
+        res.status(400).json({ error: "Property already in favorites" });
+        return;
+      }
+
+      // Add property to existing favorites
+      userFavorites = await prisma.favorite.update({
+        where: { id: userFavorites.id },
+        data: {
+          propertyIds: [...userFavorites.propertyIds, propertyId],
+        },
+      });
+    }
+
+    console.log("✅ Property added to favorites:", propertyId);
+    res.status(200).json({
+      message: "Property added to favorites",
+      favorites: userFavorites
+    });
+  } catch (error) {
+    console.error("❌ Error adding to favorites:", error);
+    res.status(500).json({ error: "Failed to add to favorites" });
+  }
+};
+
+// Remove property from favorites
+export const removeFromFavorites = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  const { propertyId, userId } = req.body;
+
+  console.log("💔 Remove from favorites request:", { propertyId, userId });
+
+  try {
+    if (!propertyId || !userId) {
+      res.status(400).json({ error: "Property ID and User ID are required" });
+      return;
+    }
+
+    // Find user's favorites
+    const userFavorites = await prisma.favorite.findFirst({
+      where: { userId },
+    });
+
+    if (!userFavorites) {
+      res.status(404).json({ error: "No favorites found for user" });
+      return;
+    }
+
+    // Check if property is in favorites
+    if (!userFavorites.propertyIds.includes(propertyId)) {
+      res.status(400).json({ error: "Property not in favorites" });
+      return;
+    }
+
+    // Remove property from favorites
+    const updatedFavorites = await prisma.favorite.update({
+      where: { id: userFavorites.id },
+      data: {
+        propertyIds: userFavorites.propertyIds.filter(id => id !== propertyId),
+      },
+    });
+
+    console.log("✅ Property removed from favorites:", propertyId);
+    res.status(200).json({
+      message: "Property removed from favorites",
+      favorites: updatedFavorites
+    });
+  } catch (error) {
+    console.error("❌ Error removing from favorites:", error);
+    res.status(500).json({ error: "Failed to remove from favorites" });
+  }
+};
+
+// Get user's favorite properties
+export const getUserFavorites = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  const { userId } = req.body;
+
+  console.log("📋 Get user favorites request:", { userId });
+
+  try {
+    if (!userId) {
+      res.status(400).json({ error: "User ID is required" });
+      return;
+    }
+
+    // Find user's favorites
+    const userFavorites = await prisma.favorite.findFirst({
+      where: { userId },
+    });
+
+    if (!userFavorites || userFavorites.propertyIds.length === 0) {
+      res.status(200).json({ favorites: [] });
+      return;
+    }
+
+    // Get the actual property details
+    const favoriteProperties = await prisma.property.findMany({
+      where: {
+        id: { in: userFavorites.propertyIds },
+      },
+      include: {
+        host: {
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            photoURL: true,
+          },
+        },
+      },
+      orderBy: {
+        createdAt: "desc",
+      },
+    });
+
+    console.log("✅ Retrieved user favorites:", favoriteProperties.length);
+    res.status(200).json({ favorites: favoriteProperties });
+  } catch (error) {
+    console.error("❌ Error getting favorites:", error);
+    res.status(500).json({ error: "Failed to get favorites" });
+  }
+};
+
+// Check if property is in user's favorites
+export const checkFavoriteStatus = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  const { propertyId, userId } = req.body;
+
+  try {
+    if (!propertyId || !userId) {
+      res.status(400).json({ error: "Property ID and User ID are required" });
+      return;
+    }
+
+    // Find user's favorites
+    const userFavorites = await prisma.favorite.findFirst({
+      where: { userId },
+    });
+
+    const isFavorite = userFavorites ? userFavorites.propertyIds.includes(propertyId) : false;
+
+    res.status(200).json({ isFavorite });
+  } catch (error) {
+    console.error("❌ Error checking favorite status:", error);
+    res.status(500).json({ error: "Failed to check favorite status" });
+  }
+};

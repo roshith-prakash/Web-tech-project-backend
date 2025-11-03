@@ -5,6 +5,10 @@ import {
   getUserBookings,
   cancelBooking,
   deleteBooking,
+  addToFavorites,
+  removeFromFavorites,
+  getUserFavorites,
+  checkFavoriteStatus,
 } from "../controllers/guest.controller.ts";
 import { Router } from "express";
 
@@ -37,6 +41,18 @@ router.post("/cancel-booking", cancelBooking);
 
 // Delete a booking.
 router.post("/delete-booking", deleteBooking);
+
+// Add property to favorites.
+router.post("/add-to-favorites", addToFavorites);
+
+// Remove property from favorites.
+router.post("/remove-from-favorites", removeFromFavorites);
+
+// Get user's favorite properties.
+router.post("/get-user-favorites", getUserFavorites);
+
+// Check if property is in user's favorites.
+router.post("/check-favorite-status", checkFavoriteStatus);
 
 // ---------------------------------------------------------------------
 
