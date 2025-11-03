@@ -344,3 +344,130 @@ export const removePropertyImage = async (
     res.status(500).json({ error: "Failed to remove image" });
   }
 };
+
+// Cancel a booking as host
+export const cancelHostBooking = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  const { bookingId, hostId } = req.body;
+
+  console.log("🔄 Host cancel booking request received:", { bookingId, hostId });
+
+  try {
+    if (!bookingId || !hostId) {
+      console.log("❌ Missing required fields:", { bookingId, hostId });
+      res.status(400).json({ error: "Booking ID and Host ID are required" });
+      return;
+    }
+
+    // Find the booking and verify it belongs to the host's property
+    const booking = await prisma.booking.findUnique({
+      where: { id: bookingId },
+      include: {
+        property: {
+          select: {
+            title: true,
+            hostId: true,
+          },
+        },
+        user: {
+          select: {
+            id: true,
+            name: true,
+            email: true,
+          },
+        },
+      },
+    });
+
+    if (!booking) {
+      res.status(404).json({ error: "Booking not found" });
+      return;
+    }
+
+    // Check if the booking belongs to the host's property
+    if (booking.property.hostId !== hostId) {
+      res.status(403).json({ error: "Unauthorized to cancel this booking" });
+      return;
+    }
+
+    // Check if booking can be cancelled (hasn't started yet)
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const startDate = new Date(booking.startDate);
+    startDate.setHours(0, 0, 0, 0);
+
+    if (startDate <= today) {
+      res.status(400).json({
+        error: "Cannot cancel booking that has already started or is in the past"
+      });
+      return;
+    }
+
+    // Check if booking is already cancelled
+    if (booking.status === "CANCELLED") {
+      res.status(400).json({ error: "Booking is already cancelled" });
+      return;
+    }
+
+    // Update booking status to cancelled
+    const updatedBooking = await prisma.booking.update({
+      where: { id: bookingId },
+      data: {
+        status: "CANCELLED",
+        updatedAt: new Date(),
+      },
+      include: {
+        property: {
+          select: {
+            id: true,
+            title: true,
+            location: true,
+            imageUrls: true,
+            currency: true,
+            host: {
+              select: {
+                name: true,
+                email: true,
+              },
+            },
+          },
+        },
+        payment: {
+          select: {
+            status: true,
+            transactionDate: true,
+          },
+        },
+      },
+    });
+
+    // Update payment status to failed for cancelled bookings
+    await prisma.payment.updateMany({
+      where: { bookingId },
+      data: {
+        status: "FAILED",
+      },
+    });
+
+    // Create notification for guest
+    await prisma.notification.create({
+      data: {
+        message: `Your booking for ${booking.property.title} from ${booking.startDate.toISOString().split("T")[0]} to ${booking.endDate.toISOString().split("T")[0]} has been cancelled by the host`,
+        type: "BOOKING",
+        read: false,
+        userId: booking.user.id,
+      },
+    });
+
+    console.log("✅ Host booking cancelled successfully:", updatedBooking.id);
+    res.status(200).json({
+      message: "Booking cancelled successfully",
+      booking: updatedBooking
+    });
+  } catch (error) {
+    console.error("❌ Error cancelling host booking:", error);
+    res.status(500).json({ error: "Failed to cancel booking" });
+  }
+};

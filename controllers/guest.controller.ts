@@ -446,12 +446,11 @@ export const cancelBooking = async (
       },
     });
 
-    // Update payment status to cancelled if it exists
+    // Update payment status to failed for cancelled bookings
     await prisma.payment.updateMany({
       where: { bookingId },
       data: {
-        status: "CANCELLED",
-        updatedAt: new Date(),
+        status: "FAILED",
       },
     });
 

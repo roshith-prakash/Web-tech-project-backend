@@ -5,6 +5,7 @@ import {
   updateProperty,
   deleteProperty,
   removePropertyImage,
+  cancelHostBooking,
 } from "../controllers/host.controller.ts";
 import { Router } from "express";
 
@@ -34,6 +35,9 @@ router.post("/delete-property", deleteProperty);
 
 // Remove an image from a property.
 router.post("/remove-property-image", removePropertyImage);
+
+// Cancel a booking as host.
+router.post("/cancel-booking", cancelHostBooking);
 
 // ---------------------------------------------------------------------
 
