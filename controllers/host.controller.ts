@@ -454,7 +454,7 @@ export const cancelHostBooking = async (
     // Create notification for guest
     await prisma.notification.create({
       data: {
-        message: `Your booking for ${booking.property.title} from ${booking.startDate.toISOString().split("T")[0]} to ${booking.endDate.toISOString().split("T")[0]} has been cancelled by the host`,
+        message: `Your booking for ${booking.property.title} from ${booking.startDate.toLocaleDateString('en-GB')} to ${booking.endDate.toLocaleDateString('en-GB')} has been cancelled by the host`,
         type: "BOOKING",
         read: false,
         userId: booking.user.id,

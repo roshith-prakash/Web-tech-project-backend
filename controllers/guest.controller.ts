@@ -131,8 +131,8 @@ export const createBooking = async (
     // Create notification for host
     await prisma.notification.create({
       data: {
-        message: `New booking request for ${property.title} from ${startDate.toISOString().split("T")[0]
-          } to ${endDate.toISOString().split("T")[0]}`,
+        message: `New booking request for ${property.title} from ${startDate.toLocaleDateString('en-GB')
+          } to ${endDate.toLocaleDateString('en-GB')}`,
         type: "BOOKING",
         read: false,
         userId: property.hostId,
@@ -501,7 +501,7 @@ export const cancelBooking = async (
     // Create notification for host
     await prisma.notification.create({
       data: {
-        message: `Booking cancelled for ${booking.property.title} from ${booking.startDate.toISOString().split("T")[0]} to ${booking.endDate.toISOString().split("T")[0]}`,
+        message: `Booking cancelled for ${booking.property.title} from ${booking.startDate.toLocaleDateString('en-GB')} to ${booking.endDate.toLocaleDateString('en-GB')}`,
         type: "BOOKING",
         read: false,
         userId: booking.property.hostId,
