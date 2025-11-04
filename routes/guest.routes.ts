@@ -13,6 +13,9 @@ import {
   getUnreadNotificationCount,
   markNotificationAsRead,
   markAllNotificationsAsRead,
+  addReview,
+  getPropertyReviews,
+  canReviewProperty,
 } from "../controllers/guest.controller.ts";
 import { Router } from "express";
 
@@ -69,6 +72,15 @@ router.post("/mark-notification-as-read", markNotificationAsRead);
 
 // Mark all notifications as read.
 router.post("/mark-all-notifications-as-read", markAllNotificationsAsRead);
+
+// Add a review for a property.
+router.post("/add-review", addReview);
+
+// Get reviews for a property.
+router.post("/get-property-reviews", getPropertyReviews);
+
+// Check if user can review a property.
+router.post("/can-review-property", canReviewProperty);
 
 // ---------------------------------------------------------------------
 

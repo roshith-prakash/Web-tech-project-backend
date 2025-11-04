@@ -261,6 +261,11 @@ export const getAllProperties = async (
             status: true,
           },
         } : false,
+        reviews: {
+          select: {
+            rating: true,
+          },
+        },
       },
       orderBy: {
         createdAt: "desc",
@@ -306,10 +311,21 @@ export const getAllProperties = async (
       console.log(`✅ Filtered ${properties.length} available properties out of original query`);
     }
 
-    // Clean up the response - remove bookings from the response
+    // Clean up the response - remove bookings and add review stats
     const cleanProperties = properties.map(property => {
-      const { bookings, ...cleanProperty } = property;
-      return cleanProperty;
+      const { bookings, reviews, ...cleanProperty } = property;
+
+      // Calculate review statistics
+      const totalReviews = reviews.length;
+      const averageRating = totalReviews > 0
+        ? reviews.reduce((sum, review) => sum + review.rating, 0) / totalReviews
+        : 0;
+
+      return {
+        ...cleanProperty,
+        averageRating: Math.round(averageRating * 10) / 10, // Round to 1 decimal
+        totalReviews,
+      };
     });
 
     const hasMore = skip + cleanProperties.length < total;
@@ -358,6 +374,20 @@ export const getPropertyById = async (
             },
           },
         },
+        reviews: {
+          include: {
+            user: {
+              select: {
+                name: true,
+                photoURL: true,
+              },
+            },
+          },
+          orderBy: {
+            createdAt: "desc",
+          },
+          take: 5, // Get latest 5 reviews for property details page
+        },
       },
     });
 
@@ -385,10 +415,18 @@ export const getPropertyById = async (
       sampleBlockedRange: blockedRanges[0] || null
     });
 
+    // Calculate review statistics
+    const totalReviews = property.reviews.length;
+    const averageRating = totalReviews > 0
+      ? property.reviews.reduce((sum, review) => sum + review.rating, 0) / totalReviews
+      : 0;
+
     // Clean response: remove internal bookings, send only needed data
     const response = {
       ...property,
       unavailableDates, // for calendar
+      averageRating: Math.round(averageRating * 10) / 10, // Round to 1 decimal
+      totalReviews,
     };
 
     res.status(200).json({ property: response });
@@ -949,5 +987,247 @@ export const markAllNotificationsAsRead = async (
   } catch (error) {
     console.error("❌ Error marking all notifications as read:", error);
     res.status(500).json({ error: "Failed to mark all notifications as read" });
+  }
+};
+// Add a review for a property
+export const addReview = async (req: Request, res: Response): Promise<void> => {
+  const { userId, propertyId, rating, comment } = req.body;
+
+  console.log("⭐ Add review request:", { userId, propertyId, rating, comment });
+
+  try {
+    if (!userId || !propertyId || !rating) {
+      res.status(400).json({ error: "User ID, property ID, and rating are required" });
+      return;
+    }
+
+    if (rating < 1 || rating > 5) {
+      res.status(400).json({ error: "Rating must be between 1 and 5" });
+      return;
+    }
+
+    // Check if user can review this property (has completed booking)
+    const completedBooking = await prisma.booking.findFirst({
+      where: {
+        userId,
+        propertyId,
+        status: "COMPLETED",
+        endDate: {
+          lt: new Date(), // Booking end date is in the past
+        },
+      },
+    });
+
+    if (!completedBooking) {
+      res.status(403).json({
+        error: "You can only review properties you have stayed at"
+      });
+      return;
+    }
+
+    // Check if user has already reviewed this property
+    const existingReview = await prisma.review.findFirst({
+      where: {
+        userId,
+        propertyId,
+      },
+    });
+
+    if (existingReview) {
+      res.status(400).json({
+        error: "You have already reviewed this property"
+      });
+      return;
+    }
+
+    // Create the review
+    const review = await prisma.review.create({
+      data: {
+        userId,
+        propertyId,
+        rating,
+        comment: comment || "",
+      },
+      include: {
+        user: {
+          select: {
+            name: true,
+            photoURL: true,
+          },
+        },
+      },
+    });
+
+    // Get property details for notification
+    const property = await prisma.property.findUnique({
+      where: { id: propertyId },
+      select: { title: true, hostId: true },
+    });
+
+    // Create notification for host
+    if (property) {
+      await prisma.notification.create({
+        data: {
+          message: `New ${rating}-star review for ${property.title}${comment ? `: "${comment.substring(0, 50)}${comment.length > 50 ? '...' : ''}"` : ''}`,
+          type: "REVIEW",
+          read: false,
+          userId: property.hostId,
+        },
+      });
+    }
+
+    console.log("✅ Review created successfully:", review.id);
+    res.status(201).json(review);
+  } catch (error) {
+    console.error("❌ Error creating review:", error);
+    res.status(500).json({ error: "Failed to create review" });
+  }
+};
+
+// Get reviews for a property
+export const getPropertyReviews = async (req: Request, res: Response): Promise<void> => {
+  const { propertyId, page = 1, limit = 10 } = req.body;
+
+  console.log("📖 Get property reviews request:", { propertyId, page, limit });
+
+  try {
+    if (!propertyId) {
+      res.status(400).json({ error: "Property ID is required" });
+      return;
+    }
+
+    const skip = (page - 1) * limit;
+
+    // Get reviews with pagination
+    const reviews = await prisma.review.findMany({
+      where: { propertyId },
+      include: {
+        user: {
+          select: {
+            name: true,
+            photoURL: true,
+          },
+        },
+      },
+      orderBy: {
+        createdAt: "desc",
+      },
+      skip,
+      take: limit,
+    });
+
+    // Get total count for pagination
+    const totalReviews = await prisma.review.count({
+      where: { propertyId },
+    });
+
+    // Calculate average rating
+    const ratingStats = await prisma.review.aggregate({
+      where: { propertyId },
+      _avg: {
+        rating: true,
+      },
+      _count: {
+        rating: true,
+      },
+    });
+
+    const hasMore = skip + reviews.length < totalReviews;
+
+    console.log("✅ Reviews fetched successfully:", {
+      count: reviews.length,
+      total: totalReviews,
+      averageRating: ratingStats._avg.rating,
+    });
+
+    res.status(200).json({
+      reviews,
+      hasMore,
+      total: totalReviews,
+      page,
+      limit,
+      averageRating: ratingStats._avg.rating || 0,
+      totalRatings: ratingStats._count.rating || 0,
+    });
+  } catch (error) {
+    console.error("❌ Error fetching reviews:", error);
+    res.status(500).json({ error: "Failed to fetch reviews" });
+  }
+};
+
+// Check if user can review a property
+export const canReviewProperty = async (req: Request, res: Response): Promise<void> => {
+  const { userId, propertyId } = req.body;
+
+  console.log("🔍 Check can review property:", { userId, propertyId });
+
+  try {
+    if (!userId || !propertyId) {
+      res.status(400).json({ error: "User ID and property ID are required" });
+      return;
+    }
+
+    // First, let's check ALL bookings for this user and property
+    const allBookings = await prisma.booking.findMany({
+      where: {
+        userId,
+        propertyId,
+      },
+      select: {
+        id: true,
+        status: true,
+        startDate: true,
+        endDate: true,
+      },
+    });
+
+    console.log("📋 All bookings for user/property:", allBookings);
+
+    // Check if user has completed booking for this property
+    const completedBooking = await prisma.booking.findFirst({
+      where: {
+        userId,
+        propertyId,
+        status: "COMPLETED",
+        endDate: {
+          lt: new Date(), // Booking end date is in the past
+        },
+      },
+    });
+
+    console.log("✅ Completed booking found:", completedBooking);
+
+    // Check if user has already reviewed this property
+    const existingReview = await prisma.review.findFirst({
+      where: {
+        userId,
+        propertyId,
+      },
+    });
+
+    console.log("📝 Existing review found:", existingReview);
+
+    const canReview = !!completedBooking && !existingReview;
+
+    console.log("✅ Can review check result:", {
+      hasCompletedBooking: !!completedBooking,
+      hasExistingReview: !!existingReview,
+      canReview,
+      currentDate: new Date().toISOString(),
+    });
+
+    res.status(200).json({
+      canReview,
+      hasCompletedBooking: !!completedBooking,
+      hasExistingReview: !!existingReview,
+      debug: {
+        allBookings,
+        completedBooking,
+        existingReview,
+      },
+    });
+  } catch (error) {
+    console.error("❌ Error checking review eligibility:", error);
+    res.status(500).json({ error: "Failed to check review eligibility" });
   }
 };
