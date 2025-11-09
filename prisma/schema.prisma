@@ -126,11 +126,13 @@ model Payment {
 // REVIEW MODEL
 // Represents a review for a property by a user
 model Review {
-  id        String   @id @default(auto()) @map("_id") @db.ObjectId
-  rating    Int // Rating (e.g., 1-5)
-  comment   String? // Optional review comment
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id            String    @id @default(auto()) @map("_id") @db.ObjectId
+  rating        Int // Rating (e.g., 1-5)
+  comment       String? // Optional review comment
+  hostReply     String? // Optional host response to review
+  hostRepliedAt DateTime? // When host replied
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
 
   // Relations
   user       User     @relation(fields: [userId], references: [id]) // Reviewer

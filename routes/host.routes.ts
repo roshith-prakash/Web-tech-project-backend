@@ -9,6 +9,9 @@ import {
   acceptBooking,
   rejectBooking,
   completeBooking,
+  replyToReview,
+  updateReviewReply,
+  deleteReviewReply,
 } from "../controllers/host.controller.ts";
 import { Router } from "express";
 
@@ -50,6 +53,15 @@ router.post("/reject-booking", rejectBooking);
 
 // Mark a booking as completed.
 router.post("/complete-booking", completeBooking);
+
+// Reply to a review.
+router.post("/reply-to-review", replyToReview);
+
+// Update host reply to a review.
+router.post("/update-review-reply", updateReviewReply);
+
+// Delete host reply from a review.
+router.post("/delete-review-reply", deleteReviewReply);
 
 // ---------------------------------------------------------------------
 

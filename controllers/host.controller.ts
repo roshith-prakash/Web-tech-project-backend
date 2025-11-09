@@ -854,3 +854,231 @@ export const completeBooking = async (
     res.status(500).json({ error: "Failed to complete booking" });
   }
 };
+
+// Reply to a review (host only)
+export const replyToReview = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  const { reviewId, hostId, hostReply } = req.body;
+
+  console.log("💬 Host replying to review:", { reviewId, hostId });
+
+  try {
+    if (!reviewId || !hostId || !hostReply) {
+      res.status(400).json({ error: "Review ID, Host ID, and reply are required" });
+      return;
+    }
+
+    // Find the review and verify it belongs to host's property
+    const review = await prisma.review.findUnique({
+      where: { id: reviewId },
+      include: {
+        property: {
+          select: {
+            hostId: true,
+            title: true,
+          },
+        },
+        user: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+      },
+    });
+
+    if (!review) {
+      res.status(404).json({ error: "Review not found" });
+      return;
+    }
+
+    // Check if the property belongs to the host
+    if (review.property.hostId !== hostId) {
+      res.status(403).json({ error: "Unauthorized to reply to this review" });
+      return;
+    }
+
+    // Update review with host reply
+    const updatedReview = await prisma.review.update({
+      where: { id: reviewId },
+      data: {
+        hostReply,
+        hostRepliedAt: new Date(),
+        updatedAt: new Date(),
+      },
+      include: {
+        user: {
+          select: {
+            id: true,
+            name: true,
+            photoURL: true,
+          },
+        },
+        property: {
+          select: {
+            title: true,
+          },
+        },
+      },
+    });
+
+    // Create notification for the reviewer
+    await prisma.notification.create({
+      data: {
+        message: `The host replied to your review for ${review.property.title}`,
+        type: "REVIEW",
+        read: false,
+        userId: review.user.id,
+      },
+    });
+
+    console.log("✅ Host reply added successfully:", updatedReview.id);
+
+    res.status(200).json({
+      message: "Reply added successfully",
+      review: updatedReview,
+    });
+  } catch (error) {
+    console.error("❌ Error adding host reply:", error);
+    res.status(500).json({ error: "Failed to add reply" });
+  }
+};
+
+// Update host reply to a review
+export const updateReviewReply = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  const { reviewId, hostId, hostReply } = req.body;
+
+  console.log("✏️ Host updating review reply:", { reviewId, hostId });
+
+  try {
+    if (!reviewId || !hostId || !hostReply) {
+      res.status(400).json({ error: "Review ID, Host ID, and reply are required" });
+      return;
+    }
+
+    // Find the review and verify it belongs to host's property
+    const review = await prisma.review.findUnique({
+      where: { id: reviewId },
+      include: {
+        property: {
+          select: {
+            hostId: true,
+          },
+        },
+      },
+    });
+
+    if (!review) {
+      res.status(404).json({ error: "Review not found" });
+      return;
+    }
+
+    // Check if the property belongs to the host
+    if (review.property.hostId !== hostId) {
+      res.status(403).json({ error: "Unauthorized to update this reply" });
+      return;
+    }
+
+    // Update review reply
+    const updatedReview = await prisma.review.update({
+      where: { id: reviewId },
+      data: {
+        hostReply,
+        updatedAt: new Date(),
+      },
+      include: {
+        user: {
+          select: {
+            id: true,
+            name: true,
+            photoURL: true,
+          },
+        },
+      },
+    });
+
+    console.log("✅ Host reply updated successfully:", updatedReview.id);
+
+    res.status(200).json({
+      message: "Reply updated successfully",
+      review: updatedReview,
+    });
+  } catch (error) {
+    console.error("❌ Error updating host reply:", error);
+    res.status(500).json({ error: "Failed to update reply" });
+  }
+};
+
+// Delete host reply from a review
+export const deleteReviewReply = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  const { reviewId, hostId } = req.body;
+
+  console.log("🗑️ Host deleting review reply:", { reviewId, hostId });
+
+  try {
+    if (!reviewId || !hostId) {
+      res.status(400).json({ error: "Review ID and Host ID are required" });
+      return;
+    }
+
+    // Find the review and verify it belongs to host's property
+    const review = await prisma.review.findUnique({
+      where: { id: reviewId },
+      include: {
+        property: {
+          select: {
+            hostId: true,
+          },
+        },
+      },
+    });
+
+    if (!review) {
+      res.status(404).json({ error: "Review not found" });
+      return;
+    }
+
+    // Check if the property belongs to the host
+    if (review.property.hostId !== hostId) {
+      res.status(403).json({ error: "Unauthorized to delete this reply" });
+      return;
+    }
+
+    // Remove host reply
+    const updatedReview = await prisma.review.update({
+      where: { id: reviewId },
+      data: {
+        hostReply: null,
+        hostRepliedAt: null,
+        updatedAt: new Date(),
+      },
+      include: {
+        user: {
+          select: {
+            id: true,
+            name: true,
+            photoURL: true,
+          },
+        },
+      },
+    });
+
+    console.log("✅ Host reply deleted successfully:", updatedReview.id);
+
+    res.status(200).json({
+      message: "Reply deleted successfully",
+      review: updatedReview,
+    });
+  } catch (error) {
+    console.error("❌ Error deleting host reply:", error);
+    res.status(500).json({ error: "Failed to delete reply" });
+  }
+};
