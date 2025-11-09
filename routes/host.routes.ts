@@ -6,6 +6,9 @@ import {
   deleteProperty,
   removePropertyImage,
   cancelHostBooking,
+  acceptBooking,
+  rejectBooking,
+  completeBooking,
 } from "../controllers/host.controller.ts";
 import { Router } from "express";
 
@@ -38,6 +41,15 @@ router.post("/remove-property-image", removePropertyImage);
 
 // Cancel a booking as host.
 router.post("/cancel-booking", cancelHostBooking);
+
+// Accept/confirm a pending booking.
+router.post("/accept-booking", acceptBooking);
+
+// Reject a pending booking.
+router.post("/reject-booking", rejectBooking);
+
+// Mark a booking as completed.
+router.post("/complete-booking", completeBooking);
 
 // ---------------------------------------------------------------------
 

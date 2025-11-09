@@ -451,6 +451,29 @@ export const cancelHostBooking = async (
       },
     });
 
+    // Create refund if payment was successful
+    if (updatedBooking.payment && updatedBooking.payment.status === "SUCCESS") {
+      await prisma.refund.create({
+        data: {
+          bookingId: booking.id,
+          userId: booking.userId,
+          amount: booking.totalAmount,
+          status: "PENDING",
+          reason: "Booking cancelled by host",
+        },
+      });
+
+      // Notify user about refund
+      await prisma.notification.create({
+        data: {
+          message: `Refund initiated for cancelled booking of ${booking.property.title}. Amount: ${updatedBooking.property.currency || "USD"} ${booking.totalAmount.toFixed(2)}`,
+          type: "UPDATE",
+          read: false,
+          userId: booking.user.id,
+        },
+      });
+    }
+
     // Create notification for guest
     await prisma.notification.create({
       data: {
@@ -469,5 +492,365 @@ export const cancelHostBooking = async (
   } catch (error) {
     console.error("❌ Error cancelling host booking:", error);
     res.status(500).json({ error: "Failed to cancel booking" });
+  }
+};
+
+// Accept/Confirm a pending booking
+export const acceptBooking = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  const { bookingId, hostId } = req.body;
+
+  console.log("✅ Host accept booking request:", { bookingId, hostId });
+
+  try {
+    if (!bookingId || !hostId) {
+      res.status(400).json({ error: "Booking ID and Host ID are required" });
+      return;
+    }
+
+    // Find the booking and verify it belongs to the host's property
+    const booking = await prisma.booking.findUnique({
+      where: { id: bookingId },
+      include: {
+        property: {
+          select: {
+            title: true,
+            hostId: true,
+          },
+        },
+        user: {
+          select: {
+            id: true,
+            name: true,
+            email: true,
+          },
+        },
+        payment: true,
+      },
+    });
+
+    if (!booking) {
+      res.status(404).json({ error: "Booking not found" });
+      return;
+    }
+
+    // Check if the booking belongs to the host's property
+    if (booking.property.hostId !== hostId) {
+      res.status(403).json({ error: "Unauthorized to accept this booking" });
+      return;
+    }
+
+    // Check if booking is pending
+    if (booking.status !== "PENDING") {
+      res.status(400).json({
+        error: `Cannot accept booking with status: ${booking.status}`
+      });
+      return;
+    }
+
+    // Check if payment is successful (payment should be completed before host can accept)
+    if (!booking.payment || booking.payment.status !== "SUCCESS") {
+      res.status(400).json({
+        error: "Cannot accept booking without successful payment. Guest needs to complete payment first."
+      });
+      return;
+    }
+
+    // Update booking status to confirmed
+    const updatedBooking = await prisma.booking.update({
+      where: { id: bookingId },
+      data: {
+        status: "CONFIRMED",
+        updatedAt: new Date(),
+      },
+      include: {
+        property: {
+          select: {
+            id: true,
+            title: true,
+            location: true,
+            imageUrls: true,
+            currency: true,
+          },
+        },
+        user: {
+          select: {
+            name: true,
+            email: true,
+          },
+        },
+        payment: true,
+      },
+    });
+
+    // Create notification for guest
+    await prisma.notification.create({
+      data: {
+        message: `Great news! Your booking for ${booking.property.title} has been confirmed by the host`,
+        type: "CONFIRMED",
+        read: false,
+        userId: booking.user.id,
+      },
+    });
+
+    console.log("✅ Booking accepted successfully:", updatedBooking.id);
+    res.status(200).json({
+      message: "Booking accepted successfully",
+      booking: updatedBooking,
+    });
+  } catch (error) {
+    console.error("❌ Error accepting booking:", error);
+    res.status(500).json({ error: "Failed to accept booking" });
+  }
+};
+
+// Reject a pending booking
+export const rejectBooking = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  const { bookingId, hostId, reason } = req.body;
+
+  console.log("❌ Host reject booking request:", { bookingId, hostId, reason });
+
+  try {
+    if (!bookingId || !hostId) {
+      res.status(400).json({ error: "Booking ID and Host ID are required" });
+      return;
+    }
+
+    // Find the booking and verify it belongs to the host's property
+    const booking = await prisma.booking.findUnique({
+      where: { id: bookingId },
+      include: {
+        property: {
+          select: {
+            title: true,
+            hostId: true,
+          },
+        },
+        user: {
+          select: {
+            id: true,
+            name: true,
+            email: true,
+          },
+        },
+      },
+    });
+
+    if (!booking) {
+      res.status(404).json({ error: "Booking not found" });
+      return;
+    }
+
+    // Check if the booking belongs to the host's property
+    if (booking.property.hostId !== hostId) {
+      res.status(403).json({ error: "Unauthorized to reject this booking" });
+      return;
+    }
+
+    // Check if booking is pending
+    if (booking.status !== "PENDING") {
+      res.status(400).json({
+        error: `Cannot reject booking with status: ${booking.status}`
+      });
+      return;
+    }
+
+    // Update booking status to cancelled
+    const updatedBooking = await prisma.booking.update({
+      where: { id: bookingId },
+      data: {
+        status: "CANCELLED",
+        updatedAt: new Date(),
+      },
+      include: {
+        property: {
+          select: {
+            id: true,
+            title: true,
+            location: true,
+            imageUrls: true,
+            currency: true,
+          },
+        },
+        user: {
+          select: {
+            name: true,
+            email: true,
+          },
+        },
+        payment: true,
+      },
+    });
+
+    // Update payment status to failed
+    await prisma.payment.updateMany({
+      where: { bookingId },
+      data: {
+        status: "FAILED",
+      },
+    });
+
+    // Create refund if payment was successful
+    if (updatedBooking.payment && updatedBooking.payment.status === "SUCCESS") {
+      await prisma.refund.create({
+        data: {
+          bookingId: booking.id,
+          userId: booking.userId,
+          amount: booking.totalAmount,
+          status: "PENDING",
+          reason: reason || "Booking rejected by host",
+        },
+      });
+
+      // Notify user about refund
+      await prisma.notification.create({
+        data: {
+          message: `Refund initiated for rejected booking of ${booking.property.title}. Amount: ${updatedBooking.property.currency || "USD"} ${booking.totalAmount.toFixed(2)}`,
+          type: "UPDATE",
+          read: false,
+          userId: booking.user.id,
+        },
+      });
+    }
+
+    // Create notification for guest
+    const reasonText = reason ? `: ${reason}` : "";
+    await prisma.notification.create({
+      data: {
+        message: `Your booking for ${booking.property.title} has been declined by the host${reasonText}`,
+        type: "BOOKING",
+        read: false,
+        userId: booking.user.id,
+      },
+    });
+
+    console.log("❌ Booking rejected successfully:", updatedBooking.id);
+    res.status(200).json({
+      message: "Booking rejected successfully",
+      booking: updatedBooking,
+    });
+  } catch (error) {
+    console.error("❌ Error rejecting booking:", error);
+    res.status(500).json({ error: "Failed to reject booking" });
+  }
+};
+
+// Mark booking as completed
+export const completeBooking = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  const { bookingId, hostId } = req.body;
+
+  console.log("🏁 Host complete booking request:", { bookingId, hostId });
+
+  try {
+    if (!bookingId || !hostId) {
+      res.status(400).json({ error: "Booking ID and Host ID are required" });
+      return;
+    }
+
+    // Find the booking and verify it belongs to the host's property
+    const booking = await prisma.booking.findUnique({
+      where: { id: bookingId },
+      include: {
+        property: {
+          select: {
+            title: true,
+            hostId: true,
+          },
+        },
+        user: {
+          select: {
+            id: true,
+            name: true,
+            email: true,
+          },
+        },
+      },
+    });
+
+    if (!booking) {
+      res.status(404).json({ error: "Booking not found" });
+      return;
+    }
+
+    // Check if the booking belongs to the host's property
+    if (booking.property.hostId !== hostId) {
+      res.status(403).json({ error: "Unauthorized to complete this booking" });
+      return;
+    }
+
+    // Check if booking is confirmed
+    if (booking.status !== "CONFIRMED") {
+      res.status(400).json({
+        error: `Cannot complete booking with status: ${booking.status}. Only confirmed bookings can be completed.`
+      });
+      return;
+    }
+
+    // Check if booking end date has passed
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const endDate = new Date(booking.endDate);
+    endDate.setHours(0, 0, 0, 0);
+
+    if (endDate > today) {
+      res.status(400).json({
+        error: "Cannot complete booking before the end date"
+      });
+      return;
+    }
+
+    // Update booking status to completed
+    const updatedBooking = await prisma.booking.update({
+      where: { id: bookingId },
+      data: {
+        status: "COMPLETED",
+        updatedAt: new Date(),
+      },
+      include: {
+        property: {
+          select: {
+            id: true,
+            title: true,
+            location: true,
+            imageUrls: true,
+            currency: true,
+          },
+        },
+        user: {
+          select: {
+            name: true,
+            email: true,
+          },
+        },
+        payment: true,
+      },
+    });
+
+    // Create notification for guest
+    await prisma.notification.create({
+      data: {
+        message: `Your stay at ${booking.property.title} has been completed. We hope you enjoyed your stay! Please leave a review.`,
+        type: "REVIEW",
+        read: false,
+        userId: booking.user.id,
+      },
+    });
+
+    console.log("🏁 Booking completed successfully:", updatedBooking.id);
+    res.status(200).json({
+      message: "Booking marked as completed successfully",
+      booking: updatedBooking,
+    });
+  } catch (error) {
+    console.error("❌ Error completing booking:", error);
+    res.status(500).json({ error: "Failed to complete booking" });
   }
 };

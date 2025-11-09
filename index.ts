@@ -13,6 +13,7 @@ import routes from "./routes/index.ts";
 import authRouter from "./routes/auth.routes.ts";
 import hostRouter from "./routes/host.routes.ts";
 import guestRouter from "./routes/guest.routes.ts";
+import refundRouter from "./routes/refund.routes.ts";
 
 // Initializing Server -------------------------------------------------------------------------------------------
 
@@ -75,6 +76,8 @@ app.use("/api/v1/user", authRouter);
 app.use("/api/v1/host", hostRouter);
 
 app.use("/api/v1/guest", guestRouter);
+
+app.use("/api/v1/refund", refundRouter);
 
 // Listening on PORT -------------------------------------------------------------------------------------------
 

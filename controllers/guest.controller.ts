@@ -538,6 +538,29 @@ export const cancelBooking = async (
       },
     });
 
+    // Create refund if payment was successful
+    if (updatedBooking.payment && updatedBooking.payment.status === "SUCCESS") {
+      await prisma.refund.create({
+        data: {
+          bookingId: booking.id,
+          userId: booking.userId,
+          amount: booking.totalAmount,
+          status: "PENDING",
+          reason: "Booking cancelled by guest",
+        },
+      });
+
+      // Notify user about refund
+      await prisma.notification.create({
+        data: {
+          message: `Refund initiated for cancelled booking of ${booking.property.title}. Amount: ${updatedBooking.property.currency || "USD"} ${booking.totalAmount.toFixed(2)}`,
+          type: "UPDATE",
+          read: false,
+          userId: booking.userId,
+        },
+      });
+    }
+
     // Create notification for host
     await prisma.notification.create({
       data: {
@@ -1327,12 +1350,20 @@ export const verifyPayment = async (req: Request, res: Response): Promise<void> 
       return;
     }
 
-    // Update booking and payment status
+    // Update booking status to PENDING (not auto-confirmed, host needs to accept)
     const updatedBooking = await prisma.booking.update({
       where: { id: bookingId },
       data: {
-        status: "CONFIRMED",
+        status: "PENDING",
         updatedAt: new Date(),
+      },
+      include: {
+        property: {
+          select: {
+            title: true,
+            hostId: true,
+          },
+        },
       },
     });
 
@@ -1348,14 +1379,24 @@ export const verifyPayment = async (req: Request, res: Response): Promise<void> 
     // Create success notification for user
     await prisma.notification.create({
       data: {
-        message: `Payment successful! Your booking has been confirmed.`,
+        message: `Payment successful! Your booking request for ${updatedBooking.property.title} is pending host approval.`,
         type: "BOOKING",
         read: false,
         userId: updatedBooking.userId,
       },
     });
 
-    console.log("✅ Payment verified and booking confirmed:", bookingId);
+    // Create notification for host to review the booking
+    await prisma.notification.create({
+      data: {
+        message: `New booking request with payment received for ${updatedBooking.property.title}. Please review and accept or reject.`,
+        type: "BOOKING",
+        read: false,
+        userId: updatedBooking.property.hostId,
+      },
+    });
+
+    console.log("✅ Payment verified, booking pending host approval:", bookingId);
 
     res.status(200).json({
       success: true,
