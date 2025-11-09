@@ -1,5 +1,7 @@
 import type { Request, Response } from "express";
 import { prisma } from "../utils/prismaClient.ts";
+import razorpay from "../utils/razorpay.js";
+import crypto from "crypto";
 
 // Create a new booking
 export const createBooking = async (
@@ -1229,5 +1231,174 @@ export const canReviewProperty = async (req: Request, res: Response): Promise<vo
   } catch (error) {
     console.error("❌ Error checking review eligibility:", error);
     res.status(500).json({ error: "Failed to check review eligibility" });
+  }
+};
+
+
+//  Create Razorpay order
+export const createPaymentOrder = async (req: Request, res: Response): Promise<void> => {
+  const { amount, currency = "INR", bookingId } = req.body;
+
+  console.log("💳 Creating Razorpay order:", { amount, currency, bookingId });
+
+  try {
+    if (!amount || !bookingId) {
+      res.status(400).json({ error: "Amount and booking ID are required" });
+      return;
+    }
+
+    // Verify booking exists
+    const booking = await prisma.booking.findUnique({
+      where: { id: bookingId },
+      include: {
+        property: {
+          select: {
+            title: true,
+          },
+        },
+      },
+    });
+
+    if (!booking) {
+      res.status(404).json({ error: "Booking not found" });
+      return;
+    }
+
+    // Create Razorpay order
+    const options = {
+      amount: Math.round(amount * 100), // Convert to paise (smallest currency unit)
+      currency,
+      receipt: `booking_${bookingId}`,
+      notes: {
+        bookingId,
+        propertyTitle: booking.property.title,
+      },
+    };
+
+    const order = await razorpay.orders.create(options);
+
+    console.log("✅ Razorpay order created:", order.id);
+
+    res.status(200).json({
+      orderId: order.id,
+      amount: order.amount,
+      currency: order.currency,
+      key: process.env.RAZORPAY_KEY_ID,
+    });
+  } catch (error) {
+    console.error("❌ Error creating Razorpay order:", error);
+    res.status(500).json({ error: "Failed to create payment order" });
+  }
+};
+
+// Verify Razorpay payment
+export const verifyPayment = async (req: Request, res: Response): Promise<void> => {
+  const {
+    razorpay_order_id,
+    razorpay_payment_id,
+    razorpay_signature,
+    bookingId
+  } = req.body;
+
+  console.log("🔐 Verifying Razorpay payment:", {
+    orderId: razorpay_order_id,
+    paymentId: razorpay_payment_id,
+    bookingId
+  });
+
+  try {
+    if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature || !bookingId) {
+      res.status(400).json({ error: "Missing payment verification data" });
+      return;
+    }
+
+    // Verify signature
+    const body = razorpay_order_id + "|" + razorpay_payment_id;
+    const expectedSignature = crypto
+      .createHmac("sha256", process.env.RAZORPAY_KEY_SECRET || "")
+      .update(body.toString())
+      .digest("hex");
+
+    const isAuthentic = expectedSignature === razorpay_signature;
+
+    if (!isAuthentic) {
+      console.log("❌ Payment signature verification failed");
+      res.status(400).json({ error: "Payment verification failed" });
+      return;
+    }
+
+    // Update booking and payment status
+    const updatedBooking = await prisma.booking.update({
+      where: { id: bookingId },
+      data: {
+        status: "CONFIRMED",
+        updatedAt: new Date(),
+      },
+    });
+
+    // Update payment record
+    await prisma.payment.updateMany({
+      where: { bookingId },
+      data: {
+        status: "SUCCESS",
+        transactionDate: new Date(),
+      },
+    });
+
+    // Create success notification for user
+    await prisma.notification.create({
+      data: {
+        message: `Payment successful! Your booking has been confirmed.`,
+        type: "BOOKING",
+        read: false,
+        userId: updatedBooking.userId,
+      },
+    });
+
+    console.log("✅ Payment verified and booking confirmed:", bookingId);
+
+    res.status(200).json({
+      success: true,
+      message: "Payment verified successfully",
+      booking: updatedBooking,
+    });
+  } catch (error) {
+    console.error("❌ Error verifying payment:", error);
+    res.status(500).json({ error: "Failed to verify payment" });
+  }
+};
+
+// Handle payment failure
+export const handlePaymentFailure = async (req: Request, res: Response): Promise<void> => {
+  const { bookingId, error } = req.body;
+
+  console.log("❌ Payment failed for booking:", bookingId, error);
+
+  try {
+    if (!bookingId) {
+      res.status(400).json({ error: "Booking ID is required" });
+      return;
+    }
+
+    // Update payment status to failed
+    await prisma.payment.updateMany({
+      where: { bookingId },
+      data: {
+        status: "FAILED",
+        transactionDate: new Date(),
+      },
+    });
+
+    // Keep booking as PENDING so user can retry payment
+    // Or optionally cancel it after a certain time
+
+    console.log("💔 Payment failure recorded for booking:", bookingId);
+
+    res.status(200).json({
+      message: "Payment failure recorded",
+    });
+  } catch (error) {
+    console.error("❌ Error handling payment failure:", error);
+    res.status(500).json({ error: "Failed to handle payment failure" });
   }
 };

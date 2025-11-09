@@ -16,6 +16,9 @@ import {
   addReview,
   getPropertyReviews,
   canReviewProperty,
+  createPaymentOrder,
+  verifyPayment,
+  handlePaymentFailure,
 } from "../controllers/guest.controller.ts";
 import { Router } from "express";
 
@@ -81,6 +84,15 @@ router.post("/get-property-reviews", getPropertyReviews);
 
 // Check if user can review a property.
 router.post("/can-review-property", canReviewProperty);
+
+// Create Razorpay payment order.
+router.post("/create-payment-order", createPaymentOrder);
+
+// Verify Razorpay payment.
+router.post("/verify-payment", verifyPayment);
+
+// Handle payment failure.
+router.post("/payment-failure", handlePaymentFailure);
 
 // ---------------------------------------------------------------------
 
