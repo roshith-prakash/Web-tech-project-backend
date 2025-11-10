@@ -291,7 +291,57 @@ export const deleteProperty = async (
       return;
     }
 
-    // Delete the property (this will cascade delete related records)
+    // Delete related records first to avoid foreign key constraints
+
+    // Step 1: Get all bookings for this property
+    const allBookings = await prisma.booking.findMany({
+      where: { propertyId },
+      select: { id: true },
+    });
+
+    const bookingIds = allBookings.map(b => b.id);
+
+    // Step 2: Delete payments associated with these bookings
+    if (bookingIds.length > 0) {
+      await prisma.payment.deleteMany({
+        where: { bookingId: { in: bookingIds } },
+      });
+
+      // Step 3: Delete refunds associated with these bookings
+      await prisma.refund.deleteMany({
+        where: { bookingId: { in: bookingIds } },
+      });
+    }
+
+    // Step 4: Delete all reviews for this property
+    await prisma.review.deleteMany({
+      where: { propertyId },
+    });
+
+    // Step 5: Delete all bookings for this property
+    await prisma.booking.deleteMany({
+      where: { propertyId },
+    });
+
+    // Step 6: Remove property from all favorites
+    const favorites = await prisma.favorite.findMany({
+      where: {
+        propertyIds: {
+          has: propertyId,
+        },
+      },
+    });
+
+    for (const favorite of favorites) {
+      await prisma.favorite.update({
+        where: { id: favorite.id },
+        data: {
+          propertyIds: favorite.propertyIds.filter((id) => id !== propertyId),
+        },
+      });
+    }
+
+    // Step 7: Finally delete the property
     await prisma.property.delete({
       where: { id: propertyId },
     });
